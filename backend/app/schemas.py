@@ -79,6 +79,8 @@ class MembershipResponse(BaseModel):
     workspace_id: UUID
     user_id: UUID
     role: MembershipRole
+    email: str
+    display_name: str
 
 
 class WorkspaceWithMembershipResponse(WorkspaceResponse):

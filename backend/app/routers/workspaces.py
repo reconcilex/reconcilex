@@ -68,9 +68,23 @@ def list_members(
     """List memberships for a workspace visible to the caller."""
     get_workspace_membership(workspace_id, current_user, session)
     memberships = session.scalars(
-        select(Membership).where(Membership.workspace_id == workspace_id).order_by(Membership.created_at)
+        select(Membership)
+        .join(User, User.id == Membership.user_id)
+        .where(Membership.workspace_id == workspace_id)
+        .order_by(Membership.created_at)
     ).all()
-    return [MembershipResponse.model_validate(membership) for membership in memberships]
+    users = {user.id: user for user in session.scalars(select(User).where(User.id.in_([m.user_id for m in memberships])))}
+    return [
+        MembershipResponse(
+            id=membership.id,
+            workspace_id=membership.workspace_id,
+            user_id=membership.user_id,
+            role=membership.role,
+            email=users[membership.user_id].email,
+            display_name=users[membership.user_id].display_name,
+        )
+        for membership in memberships
+    ]
 
 
 @router.post("/{workspace_id}/members", response_model=MembershipResponse, status_code=status.HTTP_201_CREATED)
@@ -103,7 +117,7 @@ def add_member(
     )
     session.commit()
     session.refresh(membership)
-    return MembershipResponse.model_validate(membership)
+    return _membership_response(session, membership)
 
 
 @router.patch("/{workspace_id}/members/{user_id}", response_model=MembershipResponse)
@@ -133,7 +147,7 @@ def update_member_role(
     )
     session.commit()
     session.refresh(membership)
-    return MembershipResponse.model_validate(membership)
+    return _membership_response(session, membership)
 
 
 @router.delete("/{workspace_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -183,3 +197,16 @@ def _assert_not_removing_last_admin(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="A workspace must retain at least one administrator.",
         )
+
+
+def _membership_response(session: Session, membership: Membership) -> MembershipResponse:
+    user = session.get(User, membership.user_id)
+    assert user is not None
+    return MembershipResponse(
+        id=membership.id,
+        workspace_id=membership.workspace_id,
+        user_id=membership.user_id,
+        role=membership.role,
+        email=user.email,
+        display_name=user.display_name,
+    )
