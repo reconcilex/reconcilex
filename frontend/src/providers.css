@@ -1,0 +1,18 @@
+button,input,select,textarea{font:inherit}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid #68b7ff;outline-offset:2px}
+textarea{width:100%;resize:vertical;border:1px solid #d5dce7;border-radius:7px;background:white;padding:.7rem .75rem;color:#17233a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.83rem;line-height:1.45}
+.sidebar nav .nav-link{color:#bac7d6;text-decoration:none;padding:.75rem .8rem;border-radius:7px;font-size:.92rem;text-align:left;background:transparent;font-weight:500}
+.sidebar nav .nav-link:hover,.sidebar nav .nav-link.selected{background:#263b55;color:white}
+.provider-panel{display:grid;grid-template-columns:1fr 2fr;gap:2rem;align-items:start}
+.provider-panel>.muted{font-size:.86rem}
+.provider-form{display:grid;gap:1rem}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:.8rem}
+.provider-options{display:flex;flex-wrap:wrap;gap:1rem}
+.check-label{display:flex;align-items:center;gap:.5rem;font-weight:500}
+.check-label input{width:auto}
+.form-actions{display:flex;gap:.6rem;align-items:center}
+.status-pill{display:inline-flex;border-radius:999px;padding:.3rem .65rem;font-size:.76rem;font-weight:700}
+.status-pill.active{color:#087f5b;background:#e8f4ef}
+.status-pill.inactive{color:#667085;background:#edf0f4}
+@media(max-width:850px){.provider-panel{grid-template-columns:1fr}}
+@media(max-width:620px){.sidebar nav .nav-link{white-space:nowrap;padding:.55rem .7rem}.form-grid{grid-template-columns:1fr}}
