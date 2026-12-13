@@ -281,6 +281,125 @@ h2 {
   box-shadow: 0 2px 6px #17233a05;
 }
 
+.overview-cards {
+  display: grid;
+  margin-bottom: 1.2rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.summary-card {
+  display: grid;
+  min-height: 145px;
+  padding: 1.25rem;
+  border: 1px solid #e1e6ee;
+  border-radius: 11px;
+  background: white;
+  gap: 0.45rem;
+}
+
+.summary-card > strong {
+  font-size: 2rem;
+}
+
+.summary-card .muted {
+  font-size: 0.84rem;
+}
+
+.summary-label {
+  color: #64748b;
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+
+.capitalize {
+  text-transform: capitalize;
+}
+
+.overview-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+}
+
+.overview-next .muted {
+  margin-top: 0.4rem;
+}
+
+.quick-actions {
+  display: flex;
+  flex: none;
+  gap: 0.6rem;
+}
+
+.empty-state {
+  display: grid;
+  min-height: 280px;
+  align-content: center;
+  justify-items: center;
+  text-align: center;
+  gap: 0.75rem;
+}
+
+.empty-state h2,
+.empty-state p {
+  margin: 0;
+}
+
+.empty-state .muted {
+  max-width: 35rem;
+}
+
+.empty-icon {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 0.4rem;
+  border-radius: 50%;
+  background: #e8f4ef;
+  color: #087f5b;
+  font-size: 1.6rem;
+  place-items: center;
+}
+
+.page-loading {
+  padding: 1.5rem 0;
+}
+
+.details-list {
+  margin: 0;
+}
+
+.details-list > div {
+  display: grid;
+  padding: 0.9rem 0;
+  border-top: 1px solid #edf0f4;
+  grid-template-columns: minmax(140px, 1fr) 2fr;
+  gap: 1rem;
+}
+
+.details-list dt {
+  color: #718096;
+  font-size: 0.88rem;
+}
+
+.details-list dd {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.details-list code {
+  padding: 0.2rem 0.4rem;
+  border-radius: 4px;
+  background: #f1f4f8;
+}
+
+.settings-note {
+  margin-top: 1rem;
+  font-size: 0.86rem;
+}
+
 .panel-heading {
   display: flex;
   margin-bottom: 1rem;
@@ -416,6 +535,10 @@ td {
   .add-form button {
     grid-column: 1 / -1;
   }
+
+  .overview-cards {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 620px) {
@@ -473,5 +596,20 @@ td {
 
   .auth-card {
     padding: 1.4rem;
+  }
+
+  .overview-next {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .quick-actions {
+    width: 100%;
+    flex-direction: column;
+  }
+
+  .details-list > div {
+    grid-template-columns: 1fr;
+    gap: 0.35rem;
   }
 }

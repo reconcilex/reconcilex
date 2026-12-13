@@ -26,13 +26,15 @@ export function App() {
   const [workspaceId, setWorkspaceId] = useState("");
   const [members, setMembers] = useState<Member[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
-  const [page, setPage] = useState<"team" | "providers">("team");
+  const [page, setPage] = useState<"overview" | "reconciliations" | "team" | "providers" | "settings">("overview");
   const [editingProvider, setEditingProvider] = useState<Provider | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [registerMode, setRegisterMode] = useState(false);
 
   const loadWorkspace = useCallback(async (id: string, auth: string) => {
+    setMembers([]);
+    setProviders([]);
     setBusy(true);
     setError("");
     try {
@@ -42,7 +44,11 @@ export function App() {
       ]);
       setMembers(team); setProviders(connections);
     }
-    catch (e) { setError(e instanceof Error ? e.message : "Unable to load workspace."); }
+    catch (e) {
+      setMembers([]);
+      setProviders([]);
+      setError(e instanceof Error ? e.message : "Unable to load workspace.");
+    }
     finally { setBusy(false); }
   }, []);
 
@@ -167,21 +173,63 @@ export function App() {
 
   const workspace = workspaces.find((item) => item.id === workspaceId);
   const isAdmin = workspace?.role === "admin";
+  const pageTitles = {
+    overview: "Overview",
+    reconciliations: "Reconciliations",
+    team: "Team",
+    providers: "Providers",
+    settings: "Settings",
+  } as const;
+  const pageDescriptions = {
+    overview: "A snapshot of your workspace setup.",
+    reconciliations: "Review and manage reconciliation runs.",
+    team: `Manage who can access ${workspace?.name ?? "this workspace"}.`,
+    providers: `Manage provider connections for ${workspace?.name ?? "this workspace"}.`,
+    settings: "Workspace details and your access level.",
+  } as const;
+  const navItems = [
+    { id: "overview", label: "Overview" },
+    { id: "reconciliations", label: "Reconciliations" },
+    { id: "team", label: "Team" },
+    { id: "providers", label: "Providers" },
+    { id: "settings", label: "Settings" },
+  ] as const;
   return (
     <div className="layout">
       <aside className="sidebar"><div className="brand"><span className="brand-mark">R</span><strong>ReconcileX</strong></div>
-        <nav aria-label="Main navigation"><a href="#overview">Overview</a><button className={`nav-link ${page === "team" ? "selected" : ""}`} onClick={() => { setPage("team"); setEditingProvider(null); }}>Team</button><button className={`nav-link ${page === "providers" ? "selected" : ""}`} onClick={() => { setPage("providers"); setEditingProvider(null); }}>Providers</button><a href="#settings">Settings</a></nav>
+        <nav aria-label="Main navigation">{navItems.map((item) => <button key={item.id} type="button" className={`nav-link ${page === item.id ? "selected" : ""}`} aria-current={page === item.id ? "page" : undefined} onClick={() => { setPage(item.id); setEditingProvider(null); }}>{item.label}</button>)}</nav>
         <div className="sidebar-user"><span className="avatar">{user.display_name.slice(0, 1).toUpperCase()}</span><div><strong>{user.display_name}</strong><small>{user.email}</small></div></div>
       </aside>
       <main className="content" id={page}>
         <header className="topbar"><div><span className="muted">Workspace</span><select aria-label="Select workspace" value={workspaceId} onChange={(e) => { setWorkspaceId(e.target.value); void loadWorkspace(e.target.value, token); }}>{workspaces.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div><button className="button-quiet" onClick={signOut}>Sign out</button></header>
-        <section className="page-heading"><div><p className="eyebrow">Workspace settings</p><h1>{page === "team" ? "Team" : "Providers"}</h1><p className="muted">{page === "team" ? `Manage who can access ${workspace?.name ?? "this workspace"}.` : `Manage provider connections for ${workspace?.name ?? "this workspace"}.`}</p></div><span className="role-pill">{workspace?.role}</span></section>
+        <section className="page-heading"><div><p className="eyebrow">{workspace?.name ?? "Workspace"}</p><h1>{pageTitles[page]}</h1><p className="muted">{pageDescriptions[page]}</p></div><span className="role-pill">{workspace?.role}</span></section>
         {error && <p className="alert" role="alert">{error}</p>}
-        {page === "team" && <><section className="panel"><div className="panel-heading"><div><h2>Members</h2><p className="muted">{members.length} people have access to this workspace.</p></div></div>
+        {!workspace && <section className="panel empty-state"><h2>No workspace available</h2><p className="muted">Your account is not currently connected to a workspace. Ask a workspace administrator to add you.</p></section>}
+        {workspace && page === "overview" && <>
+          {busy ? <p className="muted page-loading" role="status">Loading workspace overview…</p> : <>
+            <section className="overview-cards" aria-label="Workspace summary">
+              <article className="summary-card"><span className="summary-label">Team members</span><strong>{members.length}</strong><span className="muted">People with workspace access</span></article>
+              <article className="summary-card"><span className="summary-label">Provider connections</span><strong>{providers.length}</strong><span className="muted">{providers.filter((provider) => provider.is_active).length} active</span></article>
+              <article className="summary-card"><span className="summary-label">Your role</span><strong className="capitalize">{workspace.role}</strong><span className="muted">In {workspace.name}</span></article>
+            </section>
+            <section className="panel overview-next"><div><h2>Get started</h2><p className="muted">Set up provider connections and workspace access before creating reconciliation runs.</p></div><div className="quick-actions"><button type="button" className="button-quiet" onClick={() => setPage("providers")}>View providers</button><button type="button" onClick={() => setPage("team")}>Manage team</button></div></section>
+          </>}
+        </>}
+        {workspace && page === "reconciliations" && <section className="panel empty-state" aria-labelledby="runs-heading">
+          <div className="empty-icon" aria-hidden="true">↔</div><h2 id="runs-heading">No reconciliation runs yet</h2>
+          <p className="muted">There are no runs to review in this workspace. Once run creation is available, new reconciliations will appear here.</p>
+          <button type="button" className="button-quiet" onClick={() => setPage("providers")}>Check provider setup</button>
+        </section>}
+        {workspace && page === "settings" && <section className="panel settings-panel" aria-labelledby="workspace-details-heading">
+          <div className="panel-heading"><div><h2 id="workspace-details-heading">Workspace details</h2><p className="muted">Basic information about your workspace.</p></div></div>
+          <dl className="details-list"><div><dt>Workspace name</dt><dd>{workspace.name}</dd></div><div><dt>Workspace slug</dt><dd><code>{workspace.slug}</code></dd></div><div><dt>Your access</dt><dd className="capitalize">{workspace.role}</dd></div><div><dt>Signed in as</dt><dd>{user.display_name} <span className="muted">({user.email})</span></dd></div></dl>
+          <p className="muted settings-note">Workspace changes are managed by an administrator. Contact your admin if these details need to change.</p>
+        </section>}
+        {workspace && page === "team" && <><section className="panel"><div className="panel-heading"><div><h2>Members</h2><p className="muted">{members.length} people have access to this workspace.</p></div></div>
           {busy ? <p className="muted" role="status">Loading team…</p> : members.length === 0 ? <p className="empty">No members found.</p> : <div className="table-wrap"><table><thead><tr><th scope="col">Member</th><th scope="col">Role</th>{isAdmin && <th scope="col"><span className="sr-only">Actions</span></th>}</tr></thead><tbody>{members.map((member) => <tr key={member.id}><td><div className="member-cell"><span className="avatar small">{member.display_name.slice(0, 1).toUpperCase()}</span><div><strong>{member.display_name}</strong><small>{member.email}</small></div></div></td><td>{isAdmin ? <select aria-label={`Role for ${member.display_name}`} value={member.role} onChange={(e) => void updateRole(member, e.target.value as Member["role"])}><option value="admin">Admin</option><option value="analyst">Analyst</option><option value="manager">Manager</option></select> : <span className="role-pill">{member.role}</span>}</td>{isAdmin && <td className="actions"><button className="button-danger" onClick={() => void removeMember(member)} aria-label={`Remove ${member.display_name}`}>Remove</button></td>}</tr>)}</tbody></table></div>}
         </section>
         {isAdmin && <section className="panel add-panel"><div><h2>Add a member</h2><p className="muted">The person must already have a ReconcileX account.</p></div><form className="add-form" onSubmit={addMember}><label>Email address<input name="email" type="email" required /></label><label>Workspace role<select name="role" defaultValue="analyst"><option value="analyst">Analyst</option><option value="manager">Manager</option><option value="admin">Admin</option></select></label><button disabled={busy}>Add member</button></form></section>}</>}
-        {page === "providers" && <>
+        {workspace && page === "providers" && <>
           <section className="panel"><div className="panel-heading"><div><h2>Provider connections</h2><p className="muted">Credentials are encrypted at rest and never shown after saving.</p></div></div>
             {busy ? <p className="muted" role="status">Loading providers…</p> : providers.length === 0 ? <p className="empty">No providers configured yet.</p> : <div className="table-wrap"><table><thead><tr><th scope="col">Provider</th><th scope="col">Type</th><th scope="col">Status</th>{isAdmin && <th scope="col">Actions</th>}</tr></thead><tbody>{providers.map((provider) => <tr key={provider.id}><td><strong>{provider.name}</strong></td><td>{provider.provider_type}</td><td><span className={`status-pill ${provider.is_active ? "active" : "inactive"}`}>{provider.is_active ? "Active" : "Inactive"}</span></td>{isAdmin && <td className="actions"><button className="button-quiet" onClick={() => editProvider(provider)}>Edit</button></td>}</tr>)}</tbody></table></div>}
           </section>
