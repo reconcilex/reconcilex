@@ -62,3 +62,8 @@ def database_session():
         yield session
     finally:
         session.close()
+
+
+@pytest.fixture()
+def database_session_factory():
+    return TestingSessionLocal

@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.models import ProviderConnection, ProviderSync, SyncStatus, Transaction, Workspace
+from app.provider_poller import ProviderSyncPoller
 from app.provider_sync import (
     DeterministicMockAdapter,
     ProviderSyncError,
@@ -77,4 +78,27 @@ def test_invalid_batch_is_recorded_failed_without_partial_transactions(database_
     assert result.status is SyncStatus.FAILED
     assert database_session.scalar(select(func.count()).select_from(Transaction)) == 0
     assert database_session.scalar(select(func.count()).select_from(ProviderSync)) == 1
+
+
+def test_poller_syncs_only_active_providers(database_session, database_session_factory) -> None:
+    workspace = Workspace(name="Finance", slug="finance")
+    database_session.add(workspace)
+    database_session.flush()
+    active = ProviderConnection(workspace_id=workspace.id, name="Active", provider_type="mock_bank")
+    inactive = ProviderConnection(workspace_id=workspace.id, name="Inactive", provider_type="mock_bank", is_active=False)
+    database_session.add_all([active, inactive])
+    database_session.commit()
+    poller = ProviderSyncPoller(database_session_factory, interval_seconds=300)
+
+    completed = poller.run_once()
+
+    assert completed == 1
+    active_syncs = database_session.scalar(select(func.count()).select_from(ProviderSync).where(
+        ProviderSync.provider_connection_id == active.id
+    ))
+    inactive_syncs = database_session.scalar(select(func.count()).select_from(ProviderSync).where(
+        ProviderSync.provider_connection_id == inactive.id
+    ))
+    assert active_syncs == 1
+    assert inactive_syncs == 0
 

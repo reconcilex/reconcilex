@@ -18,6 +18,7 @@ class Settings:
     auth_secret: str
     auth_access_token_minutes: int
     provider_credentials_key: str
+    provider_sync_interval_seconds: int
 
 
 def get_settings() -> Settings:
@@ -28,5 +29,6 @@ def get_settings() -> Settings:
         auth_secret=getenv("AUTH_SECRET", ""),
         auth_access_token_minutes=int(getenv("AUTH_ACCESS_TOKEN_MINUTES", "480")),
         provider_credentials_key=getenv("PROVIDER_CREDENTIALS_KEY", ""),
+        provider_sync_interval_seconds=int(getenv("PROVIDER_SYNC_INTERVAL_SECONDS", "300")),
     )
 

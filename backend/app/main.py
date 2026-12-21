@@ -7,6 +7,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.config import get_settings
+from app.database import SessionLocal
+from app.provider_poller import ProviderSyncPoller
 from app.routers import auth, providers, runs, workspaces
 
 settings = get_settings()
@@ -14,8 +16,16 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Reserve a lifecycle boundary for database and polling setup."""
-    yield
+    """Start at most one sync poller for this application process."""
+    poller = None
+    if settings.provider_sync_interval_seconds > 0:
+        poller = ProviderSyncPoller(SessionLocal, settings.provider_sync_interval_seconds)
+        poller.start()
+    try:
+        yield
+    finally:
+        if poller is not None:
+            poller.stop()
 
 
 class HealthResponse(BaseModel):

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
+from threading import Lock
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -54,6 +55,8 @@ MOCK_ADAPTERS: dict[str, ProviderAdapter] = {
     ]),
 }
 
+_provider_sync_lock = Lock()
+
 
 class ProviderSyncError(ValueError):
     """Provider is unsupported or returned records outside the normalized contract."""
@@ -86,6 +89,11 @@ def normalize_record(record: dict[str, Any]) -> NormalizedTransaction:
 
 def sync_provider(session: Session, provider: ProviderConnection) -> ProviderSync:
     """Atomically normalize and upsert one complete provider fetch."""
+    with _provider_sync_lock:
+        return _sync_provider_locked(session, provider)
+
+
+def _sync_provider_locked(session: Session, provider: ProviderConnection) -> ProviderSync:
     started_at = datetime.now(timezone.utc)
     sync = ProviderSync(provider_connection_id=provider.id, status=SyncStatus.RUNNING, started_at=started_at)
     session.add(sync)
@@ -94,7 +102,16 @@ def sync_provider(session: Session, provider: ProviderConnection) -> ProviderSyn
         adapter = MOCK_ADAPTERS.get(provider.provider_type)
         if adapter is None:
             raise ProviderSyncError("No adapter is registered for this provider type.")
-        raw_records, checkpoint = adapter.fetch(provider.configuration, None)
+        last_success = session.scalar(
+            select(ProviderSync)
+            .where(ProviderSync.provider_connection_id == provider.id,
+                   ProviderSync.status == SyncStatus.SUCCEEDED)
+            .order_by(ProviderSync.started_at.desc(), ProviderSync.id.desc())
+            .limit(1)
+        )
+        raw_records, checkpoint = adapter.fetch(
+            provider.configuration, last_success.checkpoint if last_success else None
+        )
         normalized = [normalize_record(record) for record in raw_records]
         for item in normalized:
             transaction = session.scalar(select(Transaction).where(
