@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import re
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models import MembershipRole
+from app.models import MembershipRole, RunStatus, SyncStatus
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -144,3 +146,65 @@ class UpdateProviderConnectionRequest(BaseModel):
         if not normalized:
             raise ValueError("Provider name cannot be blank.")
         return normalized
+
+
+class ProviderSyncResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    provider_connection_id: UUID
+    status: SyncStatus
+    started_at: datetime
+    finished_at: datetime | None
+    checkpoint: str | None
+    records_received: int
+    records_accepted: int
+    error_message: str | None
+
+
+class CreateReconciliationRunRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    provider_ids: list[UUID] = Field(min_length=2, max_length=2)
+    start_date: date
+    end_date: date
+    matching_fields: list[str] = Field(default_factory=lambda: ["reference"])
+    date_tolerance_days: int = Field(default=1, ge=0, le=31)
+    amount_tolerance: Decimal = Field(default=Decimal("0.50"), ge=0, max_digits=19, decimal_places=4)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_run_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Run name cannot be blank.")
+        return normalized
+
+    @field_validator("matching_fields")
+    @classmethod
+    def validate_matching_fields(cls, value: list[str]) -> list[str]:
+        allowed = {"reference", "description"}
+        if not value or len(value) != len(set(value)) or not set(value).issubset(allowed):
+            raise ValueError("Matching fields must contain reference and/or description, without duplicates.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_run_definition(self) -> "CreateReconciliationRunRequest":
+        if self.provider_ids[0] == self.provider_ids[1]:
+            raise ValueError("A reconciliation run requires two distinct providers.")
+        if self.start_date > self.end_date:
+            raise ValueError("Run start_date must be on or before end_date.")
+        return self
+
+
+class ReconciliationRunResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    workspace_id: UUID
+    created_by_user_id: UUID | None
+    name: str
+    start_date: date
+    end_date: date
+    status: RunStatus
+    rules_snapshot: dict[str, Any]
+    created_at: datetime

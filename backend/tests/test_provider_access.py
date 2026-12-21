@@ -84,3 +84,66 @@ def test_non_member_cannot_list_other_workspace_providers(client: TestClient) ->
         headers=bearer(second_token),
     )
     assert response.status_code == 403
+
+
+def test_admin_can_sync_provider_and_members_can_read_latest_status(client: TestClient) -> None:
+    admin = register(client, "sync-admin@example.test", "Finance")
+    analyst = register(client, "sync-analyst@example.test", "Personal")
+    headers = bearer(admin["access_token"])
+    workspace = client.get("/api/v1/workspaces", headers=headers).json()[0]
+    assert client.post(
+        f"/api/v1/workspaces/{workspace['id']}/members",
+        headers=headers,
+        json={"email": "sync-analyst@example.test", "role": "analyst"},
+    ).status_code == 201
+    provider = client.post(
+        f"/api/v1/workspaces/{workspace['id']}/providers",
+        headers=headers,
+        json={"name": "Demo Bank", "provider_type": "mock_bank"},
+    ).json()
+
+    sync = client.post(
+        f"/api/v1/workspaces/{workspace['id']}/providers/{provider['id']}/syncs",
+        headers=headers,
+    )
+
+    assert sync.status_code == 200, sync.text
+    assert sync.json()["status"] == "succeeded"
+    assert sync.json()["records_received"] == 2
+    latest = client.get(
+        f"/api/v1/workspaces/{workspace['id']}/providers/{provider['id']}/syncs/latest",
+        headers=bearer(analyst["access_token"]),
+    )
+    assert latest.status_code == 200
+    assert latest.json()["id"] == sync.json()["id"]
+    denied = client.post(
+        f"/api/v1/workspaces/{workspace['id']}/providers/{provider['id']}/syncs",
+        headers=bearer(analyst["access_token"]),
+    )
+    assert denied.status_code == 403
+
+
+def test_sync_failure_is_visible_from_latest_status(client: TestClient) -> None:
+    registration = register(client, "sync-failure@example.test", "Finance")
+    headers = bearer(registration["access_token"])
+    workspace = client.get("/api/v1/workspaces", headers=headers).json()[0]
+    provider = client.post(
+        f"/api/v1/workspaces/{workspace['id']}/providers",
+        headers=headers,
+        json={"name": "Unsupported", "provider_type": "unknown_provider"},
+    ).json()
+
+    response = client.post(
+        f"/api/v1/workspaces/{workspace['id']}/providers/{provider['id']}/syncs",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "failed"
+    assert response.json()["records_accepted"] == 0
+    latest = client.get(
+        f"/api/v1/workspaces/{workspace['id']}/providers/{provider['id']}/syncs/latest",
+        headers=headers,
+    )
+    assert latest.status_code == 200
+    assert latest.json()["status"] == "failed"
