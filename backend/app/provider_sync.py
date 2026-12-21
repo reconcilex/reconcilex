@@ -119,11 +119,12 @@ def sync_provider(session: Session, provider: ProviderConnection) -> ProviderSyn
         sync.status = SyncStatus.SUCCEEDED
         sync.finished_at = datetime.now(timezone.utc)
         session.flush()
-    except Exception as error:
+    except Exception:
         session.rollback()
         failed = ProviderSync(
             provider_connection_id=provider.id, status=SyncStatus.FAILED, started_at=started_at,
-            finished_at=datetime.now(timezone.utc), error_message=str(error),
+            finished_at=datetime.now(timezone.utc),
+            error_message="Provider synchronization failed. Check provider configuration and retry.",
         )
         session.add(failed)
         session.flush()

@@ -141,6 +141,7 @@ def test_sync_failure_is_visible_from_latest_status(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.json()["status"] == "failed"
     assert response.json()["records_accepted"] == 0
+    assert response.json()["error_message"] == "Provider synchronization failed. Check provider configuration and retry."
     latest = client.get(
         f"/api/v1/workspaces/{workspace['id']}/providers/{provider['id']}/syncs/latest",
         headers=headers,
