@@ -160,6 +160,7 @@ class ProviderSyncResponse(BaseModel):
     records_received: int
     records_accepted: int
     error_message: str | None
+    last_successful_sync_at: datetime | None = None
 
 
 class CreateReconciliationRunRequest(BaseModel):

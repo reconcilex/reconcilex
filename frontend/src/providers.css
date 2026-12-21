@@ -17,5 +17,6 @@ textarea{width:100%;resize:vertical;border:1px solid #d5dce7;border-radius:7px;b
 .status-pill{display:inline-flex;border-radius:999px;padding:.3rem .65rem;font-size:.76rem;font-weight:700}
 .status-pill.active{color:#087f5b;background:#e8f4ef}
 .status-pill.inactive{color:#667085;background:#edf0f4}
+.sync-last-success{display:block;margin-top:.35rem;color:#718096;font-size:.75rem}
 @media(max-width:850px){.provider-panel,.run-panel{grid-template-columns:1fr}}
 @media(max-width:620px){.sidebar nav .nav-link{white-space:nowrap;padding:.55rem .7rem}.form-grid{grid-template-columns:1fr}}

@@ -2,6 +2,8 @@
 
 from fastapi.testclient import TestClient
 
+from app.provider_sync import DeterministicMockAdapter, MOCK_ADAPTERS
+
 
 def register(client: TestClient, email: str, workspace_name: str) -> dict:
     response = client.post(
@@ -110,6 +112,7 @@ def test_admin_can_sync_provider_and_members_can_read_latest_status(client: Test
     assert sync.status_code == 200, sync.text
     assert sync.json()["status"] == "succeeded"
     assert sync.json()["records_received"] == 2
+    assert sync.json()["last_successful_sync_at"] is not None
     latest = client.get(
         f"/api/v1/workspaces/{workspace['id']}/providers/{provider['id']}/syncs/latest",
         headers=bearer(analyst["access_token"]),
@@ -148,3 +151,29 @@ def test_sync_failure_is_visible_from_latest_status(client: TestClient) -> None:
     )
     assert latest.status_code == 200
     assert latest.json()["status"] == "failed"
+    assert latest.json()["last_successful_sync_at"] is None
+
+
+def test_failed_retry_keeps_last_successful_sync_time(client: TestClient, monkeypatch) -> None:
+    registration = register(client, "sync-retry@example.test", "Finance")
+    headers = bearer(registration["access_token"])
+    workspace = client.get("/api/v1/workspaces", headers=headers).json()[0]
+    provider = client.post(
+        f"/api/v1/workspaces/{workspace['id']}/providers",
+        headers=headers,
+        json={"name": "Demo Bank", "provider_type": "mock_bank"},
+    ).json()
+    path = f"/api/v1/workspaces/{workspace['id']}/providers/{provider['id']}/syncs"
+    first = client.post(path, headers=headers)
+    assert first.json()["status"] == "succeeded"
+    successful_at = first.json()["last_successful_sync_at"]
+    monkeypatch.setitem(MOCK_ADAPTERS, "mock_bank", DeterministicMockAdapter([
+        {"external_id": "invalid", "transaction_date": "bad-date", "amount": "1.00", "currency": "EUR"},
+    ]))
+
+    failed = client.post(path, headers=headers)
+
+    assert failed.json()["status"] == "failed"
+    latest = client.get(f"{path}/latest", headers=headers)
+    assert latest.json()["status"] == "failed"
+    assert latest.json()["last_successful_sync_at"] == successful_at

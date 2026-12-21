@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.audit import record_audit_event
 from app.database import get_db_session
 from app.dependencies import get_current_user, get_workspace_membership, require_workspace_roles
-from app.models import Membership, MembershipRole, ProviderConnection, ProviderSync, User
+from app.models import Membership, MembershipRole, ProviderConnection, ProviderSync, SyncStatus, User
 from app.provider_credentials import CredentialConfigurationError, encrypt_credentials
 from app.schemas import (
     CreateProviderConnectionRequest,
@@ -159,7 +159,7 @@ def run_provider_sync(
     )
     session.commit()
     session.refresh(sync)
-    return ProviderSyncResponse.model_validate(sync)
+    return _sync_response(session, sync)
 
 
 @router.get("/{provider_id}/syncs/latest", response_model=ProviderSyncResponse)
@@ -185,7 +185,21 @@ def get_latest_provider_sync(
     )
     if latest is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider has no sync attempts.")
-    return ProviderSyncResponse.model_validate(latest)
+    return _sync_response(session, latest)
+
+
+def _sync_response(session: Session, sync: ProviderSync) -> ProviderSyncResponse:
+    last_successful_sync_at = session.scalar(
+        select(ProviderSync.finished_at)
+        .where(
+            ProviderSync.provider_connection_id == sync.provider_connection_id,
+            ProviderSync.status == SyncStatus.SUCCEEDED,
+        )
+        .order_by(ProviderSync.finished_at.desc())
+        .limit(1)
+    )
+    response = ProviderSyncResponse.model_validate(sync)
+    return response.model_copy(update={"last_successful_sync_at": last_successful_sync_at})
 
 
 def _encrypt_or_reject(credentials: dict | None) -> str | None:

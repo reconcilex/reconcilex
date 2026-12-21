@@ -6,7 +6,7 @@ type Workspace = { id: string; name: string; slug: string; role: string };
 type Member = { id: string; workspace_id: string; user_id: string; role: "admin" | "analyst" | "manager"; email: string; display_name: string };
 type Provider = { id: string; workspace_id: string; name: string; provider_type: string; configuration: Record<string, unknown>; is_active: boolean };
 type ReconciliationRun = { id: string; name: string; start_date: string; end_date: string; status: string; rules_snapshot: Record<string, unknown>; created_at: string };
-type ProviderSync = { id: string; provider_connection_id: string; status: "pending" | "running" | "succeeded" | "failed"; started_at: string; finished_at: string | null; records_received: number; records_accepted: number; error_message: string | null };
+type ProviderSync = { id: string; provider_connection_id: string; status: "pending" | "running" | "succeeded" | "failed"; started_at: string; finished_at: string | null; records_received: number; records_accepted: number; error_message: string | null; last_successful_sync_at: string | null };
 
 async function request<T>(path: string, token: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, {
@@ -83,6 +83,23 @@ export function App() {
       .catch((e) => { if (active) { signOut(); setError(e instanceof Error ? e.message : "Session expired."); } });
     return () => { active = false; };
   }, [token, loadWorkspace]);
+
+  useEffect(() => {
+    if (!token || !workspaceId || page !== "providers" || providers.length === 0) return;
+    let active = true;
+    const refreshSyncStatuses = async () => {
+      const entries = await Promise.all(providers.map(async (provider) => {
+        try {
+          const latest = await request<ProviderSync>(`/workspaces/${workspaceId}/providers/${provider.id}/syncs/latest`, token);
+          return [provider.id, latest] as const;
+        } catch { return [provider.id, null] as const; }
+      }));
+      if (active) setProviderSyncs(Object.fromEntries(entries));
+    };
+    void refreshSyncStatuses();
+    const intervalId = window.setInterval(() => void refreshSyncStatuses(), 30_000);
+    return () => { active = false; window.clearInterval(intervalId); };
+  }, [page, providers, token, workspaceId]);
 
   function signOut() {
     localStorage.removeItem("reconcilex-token"); setToken(""); setUser(null); setWorkspaces([]); setMembers([]); setWorkspaceId("");
@@ -294,7 +311,7 @@ export function App() {
         {isAdmin && <section className="panel add-panel"><div><h2>Add a member</h2><p className="muted">The person must already have a ReconcileX account.</p></div><form className="add-form" onSubmit={addMember}><label>Email address<input name="email" type="email" required /></label><label>Workspace role<select name="role" defaultValue="analyst"><option value="analyst">Analyst</option><option value="manager">Manager</option><option value="admin">Admin</option></select></label><button disabled={busy}>Add member</button></form></section>}</>}
         {workspace && page === "providers" && <>
           <section className="panel"><div className="panel-heading"><div><h2>Provider connections</h2><p className="muted">Credentials are encrypted at rest and never shown after saving.</p></div></div>
-            {busy ? <p className="muted" role="status">Loading providers…</p> : providers.length === 0 ? <p className="empty">No providers configured yet.</p> : <div className="table-wrap"><table><thead><tr><th scope="col">Provider</th><th scope="col">Type</th><th scope="col">Connection</th><th scope="col">Latest sync</th>{isAdmin && <th scope="col">Actions</th>}</tr></thead><tbody>{providers.map((provider) => { const latest = providerSyncs[provider.id]; return <tr key={provider.id}><td><strong>{provider.name}</strong></td><td>{provider.provider_type}</td><td><span className={`status-pill ${provider.is_active ? "active" : "inactive"}`}>{provider.is_active ? "Active" : "Inactive"}</span></td><td>{latest ? <span className={`status-pill ${latest.status === "succeeded" ? "active" : "inactive"}`}>{latest.status}{latest.status === "succeeded" ? ` · ${latest.records_accepted} records` : ""}</span> : <span className="muted">Not synced</span>}</td>{isAdmin && <td className="actions"><button className="button-quiet" onClick={() => void syncProvider(provider)} disabled={!provider.is_active || syncingProviderId === provider.id}>{syncingProviderId === provider.id ? "Syncing…" : "Sync now"}</button> <button className="button-quiet" onClick={() => editProvider(provider)}>Edit</button></td>}</tr>; })}</tbody></table></div>}
+            {busy ? <p className="muted" role="status">Loading providers…</p> : providers.length === 0 ? <p className="empty">No providers configured yet.</p> : <div className="table-wrap"><table><thead><tr><th scope="col">Provider</th><th scope="col">Type</th><th scope="col">Connection</th><th scope="col">Latest sync</th>{isAdmin && <th scope="col">Actions</th>}</tr></thead><tbody>{providers.map((provider) => { const latest = providerSyncs[provider.id]; return <tr key={provider.id}><td><strong>{provider.name}</strong></td><td>{provider.provider_type}</td><td><span className={`status-pill ${provider.is_active ? "active" : "inactive"}`}>{provider.is_active ? "Active" : "Inactive"}</span></td><td>{latest ? <><span className={`status-pill ${latest.status === "succeeded" ? "active" : "inactive"}`}>{latest.status}{latest.status === "succeeded" ? ` · ${latest.records_accepted} records` : ""}</span>{latest.status === "failed" && latest.error_message && <small className="sync-last-success">{latest.error_message}</small>}{latest.last_successful_sync_at && <small className="sync-last-success">Last success: {new Date(latest.last_successful_sync_at).toLocaleString()}</small>}</> : <span className="muted">Not synced</span>}</td>{isAdmin && <td className="actions"><button className="button-quiet" onClick={() => void syncProvider(provider)} disabled={!provider.is_active || syncingProviderId === provider.id}>{syncingProviderId === provider.id ? "Syncing…" : "Sync now"}</button> <button className="button-quiet" onClick={() => editProvider(provider)}>Edit</button></td>}</tr>; })}</tbody></table></div>}
           </section>
           {isAdmin && <section className="panel provider-panel"><div><h2>{editingProvider ? "Edit provider" : "Add a provider"}</h2><p className="muted">Use JSON objects for provider configuration and credentials.</p></div>
             <form id="provider-form" className="provider-form" onSubmit={saveProvider}>

@@ -102,3 +102,40 @@ def test_poller_syncs_only_active_providers(database_session, database_session_f
     assert active_syncs == 1
     assert inactive_syncs == 0
 
+
+def test_failed_attempt_does_not_advance_last_successful_checkpoint(database_session, monkeypatch) -> None:
+    workspace = Workspace(name="Finance", slug="finance")
+    database_session.add(workspace)
+    database_session.flush()
+    provider = ProviderConnection(workspace_id=workspace.id, name="Bank", provider_type="mock_bank")
+    database_session.add(provider)
+    database_session.flush()
+
+    class CheckpointAdapter:
+        def __init__(self) -> None:
+            self.checkpoints: list[str | None] = []
+            self.responses = [
+                ([{"external_id": "tx-1", "transaction_date": "2025-03-10", "amount": "1.00", "currency": "EUR"}], "checkpoint-good"),
+                ([{"external_id": "invalid", "transaction_date": "bad-date", "amount": "2.00", "currency": "EUR"}], "checkpoint-bad"),
+                ([{"external_id": "tx-1", "transaction_date": "2025-03-10", "amount": "1.00", "currency": "EUR"}], "checkpoint-next"),
+            ]
+
+        def fetch(self, configuration, checkpoint):
+            self.checkpoints.append(checkpoint)
+            return self.responses.pop(0)
+
+    adapter = CheckpointAdapter()
+    monkeypatch.setitem(MOCK_ADAPTERS, "mock_bank", adapter)
+
+    first = sync_provider(database_session, provider)
+    database_session.commit()
+    failed = sync_provider(database_session, provider)
+    database_session.commit()
+    retried = sync_provider(database_session, provider)
+    database_session.commit()
+
+    assert first.status is SyncStatus.SUCCEEDED
+    assert failed.status is SyncStatus.FAILED
+    assert retried.status is SyncStatus.SUCCEEDED
+    assert adapter.checkpoints == [None, "checkpoint-good", "checkpoint-good"]
+
