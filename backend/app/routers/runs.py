@@ -15,6 +15,22 @@ from app.schemas import CreateReconciliationRunRequest, ReconciliationRunRespons
 router = APIRouter(prefix="/workspaces/{workspace_id}/runs", tags=["reconciliation runs"])
 
 
+@router.get("", response_model=list[ReconciliationRunResponse])
+def list_reconciliation_runs(
+    workspace_id: UUID,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_db_session),
+) -> list[ReconciliationRunResponse]:
+    """List runs visible in the selected workspace, newest first."""
+    get_workspace_membership(workspace_id, current_user, session)
+    runs = session.scalars(
+        select(ReconciliationRun)
+        .where(ReconciliationRun.workspace_id == workspace_id)
+        .order_by(ReconciliationRun.created_at.desc())
+    ).all()
+    return [ReconciliationRunResponse.model_validate(run) for run in runs]
+
+
 @router.post("", response_model=ReconciliationRunResponse, status_code=status.HTTP_201_CREATED)
 def create_reconciliation_run(
     workspace_id: UUID,

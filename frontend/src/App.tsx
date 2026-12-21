@@ -5,6 +5,7 @@ type User = { id: string; email: string; display_name: string };
 type Workspace = { id: string; name: string; slug: string; role: string };
 type Member = { id: string; workspace_id: string; user_id: string; role: "admin" | "analyst" | "manager"; email: string; display_name: string };
 type Provider = { id: string; workspace_id: string; name: string; provider_type: string; configuration: Record<string, unknown>; is_active: boolean };
+type ReconciliationRun = { id: string; name: string; start_date: string; end_date: string; status: string; rules_snapshot: Record<string, unknown>; created_at: string };
 
 async function request<T>(path: string, token: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, {
@@ -26,6 +27,7 @@ export function App() {
   const [workspaceId, setWorkspaceId] = useState("");
   const [members, setMembers] = useState<Member[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
+  const [runs, setRuns] = useState<ReconciliationRun[]>([]);
   const [page, setPage] = useState<"overview" | "reconciliations" | "team" | "providers" | "settings">("overview");
   const [editingProvider, setEditingProvider] = useState<Provider | null>(null);
   const [busy, setBusy] = useState(false);
@@ -35,18 +37,21 @@ export function App() {
   const loadWorkspace = useCallback(async (id: string, auth: string) => {
     setMembers([]);
     setProviders([]);
+    setRuns([]);
     setBusy(true);
     setError("");
     try {
-      const [team, connections] = await Promise.all([
+      const [team, connections, reconciliationRuns] = await Promise.all([
         request<Member[]>(`/workspaces/${id}/members`, auth),
         request<Provider[]>(`/workspaces/${id}/providers`, auth),
+        request<ReconciliationRun[]>(`/workspaces/${id}/runs`, auth),
       ]);
-      setMembers(team); setProviders(connections);
+      setMembers(team); setProviders(connections); setRuns(reconciliationRuns);
     }
     catch (e) {
       setMembers([]);
       setProviders([]);
+      setRuns([]);
       setError(e instanceof Error ? e.message : "Unable to load workspace.");
     }
     finally { setBusy(false); }
@@ -142,6 +147,32 @@ export function App() {
     finally { setBusy(false); }
   }
 
+  async function createRun(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); if (!workspaceId) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const matchingFields = ["reference", "description"].filter((field) => data.get(field) === "on");
+    if (data.get("provider_a") === data.get("provider_b")) { setError("Choose two distinct providers."); return; }
+    if (matchingFields.length === 0) { setError("Enable at least one matching field."); return; }
+    setBusy(true); setError("");
+    try {
+      await request<ReconciliationRun>(`/workspaces/${workspaceId}/runs`, token, {
+        method: "POST",
+        body: JSON.stringify({
+          name: data.get("name"),
+          provider_ids: [data.get("provider_a"), data.get("provider_b")],
+          start_date: data.get("start_date"), end_date: data.get("end_date"),
+          matching_fields: matchingFields,
+          date_tolerance_days: Number(data.get("date_tolerance_days")),
+          amount_tolerance: data.get("amount_tolerance"),
+        }),
+      });
+      form.reset();
+      await loadWorkspace(workspaceId, token);
+    } catch (e) { setError(e instanceof Error ? e.message : "Unable to create run."); }
+    finally { setBusy(false); }
+  }
+
   function editProvider(provider: Provider) {
     setEditingProvider(provider);
     requestAnimationFrame(() => {
@@ -215,11 +246,22 @@ export function App() {
             <section className="panel overview-next"><div><h2>Get started</h2><p className="muted">Set up provider connections and workspace access before creating reconciliation runs.</p></div><div className="quick-actions"><button type="button" className="button-quiet" onClick={() => setPage("providers")}>View providers</button><button type="button" onClick={() => setPage("team")}>Manage team</button></div></section>
           </>}
         </>}
-        {workspace && page === "reconciliations" && <section className="panel empty-state" aria-labelledby="runs-heading">
-          <div className="empty-icon" aria-hidden="true">↔</div><h2 id="runs-heading">No reconciliation runs yet</h2>
-          <p className="muted">There are no runs to review in this workspace. Once run creation is available, new reconciliations will appear here.</p>
-          <button type="button" className="button-quiet" onClick={() => setPage("providers")}>Check provider setup</button>
-        </section>}
+        {workspace && page === "reconciliations" && <>
+          <section className="panel" aria-labelledby="runs-heading">
+            <div className="panel-heading"><div><h2 id="runs-heading">Reconciliation runs</h2><p className="muted">Runs retain their configuration snapshot when created.</p></div></div>
+            {runs.length === 0 ? <p className="empty">No reconciliation runs yet.</p> : <div className="table-wrap"><table><thead><tr><th scope="col">Run</th><th scope="col">Date range</th><th scope="col">Status</th></tr></thead><tbody>{runs.map((run) => <tr key={run.id}><td><strong>{run.name}</strong></td><td>{run.start_date} – {run.end_date}</td><td><span className="status-pill inactive">{run.status}</span></td></tr>)}</tbody></table></div>}
+          </section>
+          <section className="panel run-panel"><div><h2>Create a reconciliation run</h2><p className="muted">Select two active providers and configure the comparison window.</p></div>
+            {providers.filter((provider) => provider.is_active).length < 2 ? <p className="empty">Configure at least two active providers before creating a run.</p> : <form className="run-form" onSubmit={createRun}>
+              <label>Run name<input name="name" required maxLength={200} /></label>
+              <div className="form-grid"><label>Provider A<select name="provider_a" required>{providers.filter((provider) => provider.is_active).map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</select></label><label>Provider B<select name="provider_b" required>{providers.filter((provider) => provider.is_active).map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</select></label></div>
+              <div className="form-grid"><label>Start date<input type="date" name="start_date" required /></label><label>End date<input type="date" name="end_date" required /></label></div>
+              <div className="form-grid"><label>Date tolerance (days)<input type="number" name="date_tolerance_days" min="0" max="31" defaultValue="1" required /></label><label>Amount tolerance<input type="number" name="amount_tolerance" min="0" step="0.0001" defaultValue="0.50" required /></label></div>
+              <fieldset className="matching-fields"><legend>Enabled matching fields</legend><label className="check-label"><input type="checkbox" name="reference" defaultChecked /> Reference</label><label className="check-label"><input type="checkbox" name="description" /> Description</label></fieldset>
+              <button disabled={busy}>{busy ? "Creating…" : "Create run"}</button>
+            </form>}
+          </section>
+        </>}
         {workspace && page === "settings" && <section className="panel settings-panel" aria-labelledby="workspace-details-heading">
           <div className="panel-heading"><div><h2 id="workspace-details-heading">Workspace details</h2><p className="muted">Basic information about your workspace.</p></div></div>
           <dl className="details-list"><div><dt>Workspace name</dt><dd>{workspace.name}</dd></div><div><dt>Workspace slug</dt><dd><code>{workspace.slug}</code></dd></div><div><dt>Your access</dt><dd className="capitalize">{workspace.role}</dd></div><div><dt>Signed in as</dt><dd>{user.display_name} <span className="muted">({user.email})</span></dd></div></dl>
