@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from app.config import get_settings
 from app.database import SessionLocal
 from app.provider_poller import ProviderSyncPoller
-from app.routers import auth, providers, runs, workspaces
+from app.routers import auth, dashboard, exports, providers, runs, workspaces
 
 settings = get_settings()
 
@@ -52,6 +52,8 @@ app.add_middleware(
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(providers.router, prefix="/api/v1")
 app.include_router(runs.router, prefix="/api/v1")
+app.include_router(dashboard.router, prefix="/api/v1")
+app.include_router(exports.router, prefix="/api/v1")
 app.include_router(workspaces.router, prefix="/api/v1")
 
 

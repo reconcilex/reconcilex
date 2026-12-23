@@ -10,7 +10,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models import MembershipRole, RunStatus, SyncStatus
+from app.models import IssueStatus, MatchClassification, MembershipRole, RunStatus, SyncStatus
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -209,3 +209,130 @@ class ReconciliationRunResponse(BaseModel):
     status: RunStatus
     rules_snapshot: dict[str, Any]
     created_at: datetime
+
+
+class ReconciliationExecutionResponse(BaseModel):
+    run_id: UUID
+    status: RunStatus
+    result_count: int
+    classification_counts: dict[str, int]
+
+
+class MatchResultResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    reconciliation_run_id: UUID
+    source_a_transaction_id: UUID | None
+    source_b_transaction_id: UUID | None
+    classification: MatchClassification
+    issue_status: IssueStatus | None
+    reason: dict[str, Any]
+    is_final: bool
+    source_a: "TransactionSummaryResponse | None" = None
+    source_b: "TransactionSummaryResponse | None" = None
+
+
+class PaginatedMatchResultsResponse(BaseModel):
+    items: list[MatchResultResponse]
+    page: int
+    page_size: int
+    total: int
+    total_pages: int
+
+
+class TransactionSummaryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    transaction_date: date
+    amount: Decimal
+    currency: str
+    description: str | None
+    reference: str | None
+    counterparty: str | None
+
+
+class UpdateIssueStatusRequest(BaseModel):
+    status: IssueStatus
+    reason: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def trim_reason(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
+    @model_validator(mode="after")
+    def require_ignore_reason(self) -> "UpdateIssueStatusRequest":
+        if self.status is IssueStatus.IGNORED and not self.reason:
+            raise ValueError("A reason is required when ignoring an issue.")
+        return self
+
+
+class CreateIssueNoteRequest(BaseModel):
+    body: str = Field(min_length=1, max_length=5000)
+
+    @field_validator("body")
+    @classmethod
+    def trim_note_body(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Note cannot be blank.")
+        return normalized
+
+
+class IssueNoteResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    match_result_id: UUID
+    author_user_id: UUID | None
+    body: str
+    created_at: datetime
+
+
+class RunHistoryEventResponse(BaseModel):
+    id: UUID
+    event_type: str
+    entity_type: str
+    entity_id: UUID | None
+    actor_user_id: UUID | None
+    actor_display_name: str | None
+    actor_email: str | None
+    occurred_at: datetime
+    details: dict[str, Any]
+
+
+class ProviderHealthResponse(BaseModel):
+    provider_id: UUID
+    name: str
+    provider_type: str
+    is_active: bool
+    latest_sync_status: SyncStatus | None
+    latest_sync_at: datetime | None
+    last_successful_sync_at: datetime | None
+
+
+class DashboardResponse(BaseModel):
+    workspace_id: UUID
+    total_runs: int
+    completed_runs: int
+    pending_runs: int
+    failed_runs: int
+    matched_results: int
+    open_issues: int
+    provider_connections: int
+    providers_with_successful_sync: int
+    recent_runs: list[ReconciliationRunResponse]
+    provider_health: list[ProviderHealthResponse]
+
+
+class ReconciliationSummaryResponse(BaseModel):
+    run_id: UUID
+    status: RunStatus
+    total_results: int
+    classification_counts: dict[str, int]
+    open_issues: int
+    resolved_issues: int
+    ignored_issues: int
+    progress_percent: int
