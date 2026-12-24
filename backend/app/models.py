@@ -210,6 +210,7 @@ class MatchResult(IdModel, Timestamped, Base):
             "source_a_transaction_id",
             unique=True,
             postgresql_where=text("is_final AND source_a_transaction_id IS NOT NULL"),
+            sqlite_where=text("is_final AND source_a_transaction_id IS NOT NULL"),
         ),
         Index(
             "uq_final_source_b_match",
@@ -217,6 +218,7 @@ class MatchResult(IdModel, Timestamped, Base):
             "source_b_transaction_id",
             unique=True,
             postgresql_where=text("is_final AND source_b_transaction_id IS NOT NULL"),
+            sqlite_where=text("is_final AND source_b_transaction_id IS NOT NULL"),
         ),
     )
 

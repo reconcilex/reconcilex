@@ -12,6 +12,7 @@ def record_audit_event(
     session: Session,
     *,
     workspace_id: UUID,
+    reconciliation_run_id: UUID | None = None,
     actor_user_id: UUID | None,
     event_type: str,
     entity_type: str,
@@ -21,6 +22,7 @@ def record_audit_event(
     """Stage an event without embedding credentials or transaction payloads."""
     event = AuditEvent(
         workspace_id=workspace_id,
+        reconciliation_run_id=reconciliation_run_id,
         actor_user_id=actor_user_id,
         event_type=event_type,
         entity_type=entity_type,
