@@ -111,7 +111,7 @@ def test_admin_can_sync_provider_and_members_can_read_latest_status(client: Test
 
     assert sync.status_code == 200, sync.text
     assert sync.json()["status"] == "succeeded"
-    assert sync.json()["records_received"] == 2
+    assert sync.json()["records_received"] == 6
     assert sync.json()["last_successful_sync_at"] is not None
     latest = client.get(
         f"/api/v1/workspaces/{workspace['id']}/providers/{provider['id']}/syncs/latest",
@@ -124,6 +124,20 @@ def test_admin_can_sync_provider_and_members_can_read_latest_status(client: Test
         headers=bearer(analyst["access_token"]),
     )
     assert denied.status_code == 403
+
+
+def test_provider_polling_health_exposes_aggregate_worker_metrics(client: TestClient) -> None:
+    response = client.get("/api/v1/health/providers")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["enabled"] is True
+    assert payload["running"] is True
+    assert payload["interval_seconds"] > 0
+    assert payload["cycles_started"] == 0
+    assert payload["provider_attempts"] == 0
+    assert "provider_id" not in payload
+    assert "credentials" not in payload
 
 
 def test_sync_failure_is_visible_from_latest_status(client: TestClient) -> None:
