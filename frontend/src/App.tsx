@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
-const API = "/api/v1";
+const API = (import.meta.env.VITE_API_BASE_URL ?? "/api/v1").replace(/\/$/, "");
 type User = { id: string; email: string; display_name: string };
 type Workspace = { id: string; name: string; slug: string; role: string };
 type Member = { id: string; workspace_id: string; user_id: string; role: "admin" | "analyst" | "manager"; email: string; display_name: string };
@@ -14,6 +14,7 @@ type IssueNote = { id: string; match_result_id: string; body: string; created_at
 type RunHistoryEvent = { id: string; event_type: string; actor_display_name: string | null; actor_email: string | null; occurred_at: string; details: Record<string, unknown> };
 type RunSummary = { run_id: string; status: string; total_results: number; classification_counts: Record<string, number>; open_issues: number; resolved_issues: number; ignored_issues: number; progress_percent: number };
 type Dashboard = { workspace_id: string; total_runs: number; completed_runs: number; pending_runs: number; failed_runs: number; matched_results: number; open_issues: number; provider_connections: number; providers_with_successful_sync: number; recent_runs: ReconciliationRun[]; provider_health: { provider_id: string; name: string; provider_type: string; is_active: boolean; latest_sync_status: string | null; latest_sync_at: string | null; last_successful_sync_at: string | null }[] };
+type ProviderPollingHealth = { enabled: boolean; running: boolean; interval_seconds: number; cycles_started: number; cycles_completed: number; provider_attempts: number; successful_syncs: number; failed_syncs: number; cycle_errors: number; last_cycle_started_at: string | null; last_cycle_finished_at: string | null };
 type ResultFilters = { q: string; classification: string; issue_status: string; min_amount: string; max_amount: string; from_date: string; to_date: string; source_side: string; sort_by: string; sort_order: string };
 const EMPTY_RESULT_FILTERS: ResultFilters = { q: "", classification: "", issue_status: "", min_amount: "", max_amount: "", from_date: "", to_date: "", source_side: "", sort_by: "date", sort_order: "asc" };
 
@@ -39,6 +40,7 @@ export function App() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [runs, setRuns] = useState<ReconciliationRun[]>([]);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+  const [pollingHealth, setPollingHealth] = useState<ProviderPollingHealth | null>(null);
   const [selectedRunId, setSelectedRunId] = useState("");
   const [runResults, setRunResults] = useState<MatchResult[]>([]);
   const [resultsPage, setResultsPage] = useState(1);
@@ -63,6 +65,7 @@ export function App() {
     setProviders([]);
     setRuns([]);
     setDashboard(null);
+    setPollingHealth(null);
     setSelectedRunId("");
     setRunResults([]);
     setResultsPage(1);
@@ -77,13 +80,14 @@ export function App() {
     setBusy(true);
     setError("");
     try {
-      const [team, connections, reconciliationRuns, workspaceDashboard] = await Promise.all([
+      const [team, connections, reconciliationRuns, workspaceDashboard, workerHealth] = await Promise.all([
         request<Member[]>(`/workspaces/${id}/members`, auth),
         request<Provider[]>(`/workspaces/${id}/providers`, auth),
         request<ReconciliationRun[]>(`/workspaces/${id}/runs`, auth),
         request<Dashboard>(`/workspaces/${id}/dashboard`, auth),
+        request<ProviderPollingHealth>("/health/providers", auth),
       ]);
-      setMembers(team); setProviders(connections); setRuns(reconciliationRuns); setDashboard(workspaceDashboard);
+      setMembers(team); setProviders(connections); setRuns(reconciliationRuns); setDashboard(workspaceDashboard); setPollingHealth(workerHealth);
       const syncEntries = await Promise.all(connections.map(async (provider) => {
         try {
           const latest = await request<ProviderSync>(`/workspaces/${id}/providers/${provider.id}/syncs/latest`, auth);
@@ -97,6 +101,7 @@ export function App() {
       setProviders([]);
       setRuns([]);
       setDashboard(null);
+      setPollingHealth(null);
       setProviderSyncs({});
       setError(e instanceof Error ? e.message : "Unable to load workspace.");
     }
@@ -148,8 +153,9 @@ export function App() {
       : { email: data.get("email"), password: data.get("password") };
     try {
       const result = await fetch(`${API}/auth/${register ? "register" : "login"}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      const body = await result.json();
-      if (!result.ok) throw new Error(body.detail ?? "Unable to sign in.");
+      const body = await result.json().catch(() => null);
+      if (!result.ok) throw new Error(body?.detail ?? `Request failed (${result.status}). Check that the API is running and reachable.`);
+      if (!body?.access_token || !body?.user) throw new Error("The API returned an invalid response. Check that the API is running and reachable.");
       localStorage.setItem("reconcilex-token", body.access_token); setToken(body.access_token); setUser(body.user);
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to sign in."); }
     finally { setBusy(false); }
@@ -458,6 +464,15 @@ export function App() {
               <section className="panel"><div className="panel-heading"><div><h2>Recent runs</h2><p className="muted">Latest reconciliation activity.</p></div><button className="button-quiet" onClick={() => setPage("reconciliations")}>All runs</button></div>{dashboard?.recent_runs.length ? <div className="table-wrap"><table><thead><tr><th scope="col">Run</th><th scope="col">Status</th></tr></thead><tbody>{dashboard.recent_runs.map((run) => <tr key={run.id}><td>{run.name}</td><td>{run.status}</td></tr>)}</tbody></table></div> : <p className="empty">No runs yet.</p>}</section>
               <section className="panel"><div className="panel-heading"><div><h2>Provider health</h2><p className="muted">{dashboard?.providers_with_successful_sync ?? 0} of {dashboard?.provider_connections ?? 0} providers have synced successfully.</p></div><button className="button-quiet" onClick={() => setPage("providers")}>Providers</button></div>{dashboard?.provider_health.length ? <ul className="health-list">{dashboard.provider_health.map((provider) => <li key={provider.provider_id}><div><strong>{provider.name}</strong><span>{provider.provider_type}{!provider.is_active ? " · inactive" : ""}</span></div><span className={`status-pill ${provider.latest_sync_status === "succeeded" ? "active" : "inactive"}`}>{provider.latest_sync_status ?? "not synced"}</span></li>)}</ul> : <p className="empty">No providers configured.</p>}</section>
             </div>
+            <section className="panel polling-health" aria-labelledby="polling-health-heading">
+              <div className="panel-heading"><div><h2 id="polling-health-heading">Sync worker</h2><p className="muted">Aggregate background polling activity for this API process.</p></div><span className={`status-pill ${pollingHealth?.running ? "active" : "inactive"}`}>{pollingHealth?.running ? "running" : "stopped"}</span></div>
+              <dl className="polling-metrics">
+                <div><dt>Provider attempts</dt><dd>{pollingHealth?.provider_attempts ?? 0}</dd></div>
+                <div><dt>Successful syncs</dt><dd>{pollingHealth?.successful_syncs ?? 0}</dd></div>
+                <div><dt>Failed syncs</dt><dd>{pollingHealth?.failed_syncs ?? 0}</dd></div>
+                <div><dt>Poll interval</dt><dd>{pollingHealth?.enabled ? `${pollingHealth.interval_seconds}s` : "Disabled"}</dd></div>
+              </dl>
+            </section>
             <section className="panel overview-next"><div><h2>Get started</h2><p className="muted">Set up provider connections and workspace access before creating reconciliation runs.</p></div><div className="quick-actions"><button type="button" className="button-quiet" onClick={() => setPage("providers")}>View providers</button><button type="button" onClick={() => setPage("team")}>Manage team</button></div></section>
           </>}
         </>}

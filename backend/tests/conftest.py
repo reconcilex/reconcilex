@@ -9,7 +9,6 @@ os.environ["PROVIDER_CREDENTIALS_KEY"] = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYm
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
-from sqlalchemy import event
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -22,12 +21,6 @@ test_engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
-
-
-@event.listens_for(test_engine, "connect")
-def register_sqlite_compatibility_functions(connection, _record) -> None:
-    """Provide the PostgreSQL-compatible string function used by model checks."""
-    connection.create_function("char_length", 1, lambda value: len(value) if value is not None else None)
 
 
 TestingSessionLocal = sessionmaker(bind=test_engine, autoflush=False, autocommit=False)

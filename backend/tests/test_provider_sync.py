@@ -2,6 +2,7 @@
 
 from datetime import date
 from decimal import Decimal
+import json
 
 import pytest
 from sqlalchemy import func, select
@@ -55,8 +56,8 @@ def test_sync_upserts_repeat_fetches_without_duplicate_transactions(database_ses
 
     assert first.status is SyncStatus.SUCCEEDED
     assert second.status is SyncStatus.SUCCEEDED
-    assert initial_count == 2
-    assert database_session.scalar(select(func.count()).select_from(Transaction)) == 2
+    assert initial_count == 6
+    assert database_session.scalar(select(func.count()).select_from(Transaction)) == 6
     assert database_session.scalar(select(func.count()).select_from(ProviderSync)) == 2
 
 
@@ -80,6 +81,29 @@ def test_invalid_batch_is_recorded_failed_without_partial_transactions(database_
     assert database_session.scalar(select(func.count()).select_from(ProviderSync)) == 1
 
 
+def test_configured_mock_failure_is_safe_and_does_not_persist_transactions(database_session) -> None:
+    workspace = Workspace(name="Finance", slug="finance")
+    database_session.add(workspace)
+    database_session.flush()
+    provider = ProviderConnection(
+        workspace_id=workspace.id,
+        name="Bank",
+        provider_type="mock_bank",
+        configuration={"simulate_failure": True, "api_key": "sensitive-test-token"},
+    )
+    database_session.add(provider)
+    database_session.flush()
+
+    result = sync_provider(database_session, provider)
+    database_session.commit()
+
+    assert result.status is SyncStatus.FAILED
+    assert result.records_received == 0
+    assert result.records_accepted == 0
+    assert result.error_message == "Provider synchronization failed. Check provider configuration and retry."
+    assert database_session.scalar(select(func.count()).select_from(Transaction)) == 0
+
+
 def test_poller_syncs_only_active_providers(database_session, database_session_factory) -> None:
     workspace = Workspace(name="Finance", slug="finance")
     database_session.add(workspace)
@@ -101,6 +125,60 @@ def test_poller_syncs_only_active_providers(database_session, database_session_f
     ))
     assert active_syncs == 1
     assert inactive_syncs == 0
+    snapshot = poller.snapshot()
+    assert snapshot["cycles_started"] == 1
+    assert snapshot["cycles_completed"] == 1
+    assert snapshot["provider_attempts"] == 1
+    assert snapshot["successful_syncs"] == 1
+    assert snapshot["failed_syncs"] == 0
+    assert snapshot["last_cycle_finished_at"] is not None
+
+
+def test_poller_counts_failed_provider_syncs(database_session, database_session_factory) -> None:
+    workspace = Workspace(name="Finance", slug="finance")
+    database_session.add(workspace)
+    database_session.flush()
+    provider = ProviderConnection(
+        workspace_id=workspace.id,
+        name="Broken bank",
+        provider_type="mock_bank",
+        configuration={"simulate_failure": True},
+    )
+    database_session.add(provider)
+    database_session.commit()
+    poller = ProviderSyncPoller(database_session_factory, interval_seconds=300)
+
+    poller.run_once()
+
+    snapshot = poller.snapshot()
+    assert snapshot["provider_attempts"] == 1
+    assert snapshot["successful_syncs"] == 0
+    assert snapshot["failed_syncs"] == 1
+
+
+def test_sync_logs_are_structured_and_do_not_include_credentials(database_session, caplog) -> None:
+    workspace = Workspace(name="Finance", slug="finance")
+    database_session.add(workspace)
+    database_session.flush()
+    provider = ProviderConnection(
+        workspace_id=workspace.id,
+        name="Private provider name",
+        provider_type="mock_bank",
+        configuration={"api_key": "sensitive-test-token"},
+    )
+    database_session.add(provider)
+    database_session.flush()
+
+    with caplog.at_level("INFO", logger="reconcilex.events"):
+        result = sync_provider(database_session, provider)
+
+    assert result.status is SyncStatus.SUCCEEDED
+    event = next(json.loads(record.message) for record in caplog.records if "provider_sync.completed" in record.message)
+    assert event["event"] == "provider_sync.completed"
+    assert event["provider_type"] == "mock_bank"
+    assert event["records_received"] == 6
+    assert "sensitive-test-token" not in caplog.text
+    assert "Private provider name" not in caplog.text
 
 
 def test_failed_attempt_does_not_advance_last_successful_checkpoint(database_session, monkeypatch) -> None:
