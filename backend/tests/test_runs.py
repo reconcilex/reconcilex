@@ -126,22 +126,29 @@ def test_execute_run_persists_results_and_cannot_be_executed_twice(client) -> No
 
     assert execution.status_code == 200, execution.text
     assert execution.json()["status"] == "completed"
-    assert execution.json()["classification_counts"] == {"matched": 2}
+    assert execution.json()["classification_counts"] == {
+        "matched": 1,
+        "missing_from_source_b": 1,
+        "missing_from_source_a": 1,
+        "duplicate": 2,
+        "mismatch": 1,
+        "needs_review": 1,
+    }
     summary = client.get(f"{run_path}/summary", headers=headers)
     assert summary.status_code == 200
-    assert summary.json()["total_results"] == 2
-    assert summary.json()["classification_counts"] == {"matched": 2}
+    assert summary.json()["total_results"] == 7
+    assert summary.json()["classification_counts"] == execution.json()["classification_counts"]
     assert summary.json()["progress_percent"] == 100
     results = client.get(f"/api/v1/workspaces/{workspace['id']}/runs/{run_id}/results", headers=headers)
     assert results.status_code == 200
-    assert results.json()["total"] == 2
-    assert len(results.json()["items"]) == 2
-    assert all(result["classification"] == "matched" for result in results.json()["items"])
+    assert results.json()["total"] == 7
+    assert len(results.json()["items"]) == 7
+    assert {result["classification"] for result in results.json()["items"]} == set(execution.json()["classification_counts"])
     assert results.json()["items"][0]["source_a"]["currency"] == "EUR"
     assert results.json()["items"][0]["source_a"]["reference"]
     assert results.json()["items"][0]["source_b"]["description"]
     paged = client.get(f"{run_path}/results?page=2&page_size=1&sort_by=amount&sort_order=desc", headers=headers)
-    assert paged.json()["total"] == 2
+    assert paged.json()["total"] == 7
     assert paged.json()["page"] == 2
     assert len(paged.json()["items"]) == 1
     filtered = client.get(

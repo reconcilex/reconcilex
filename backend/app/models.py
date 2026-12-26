@@ -149,7 +149,7 @@ class Transaction(IdModel, Timestamped, Base):
     __tablename__ = "transactions"
     __table_args__ = (
         UniqueConstraint("provider_connection_id", "stable_key", name="uq_transaction_provider_stable_key"),
-        CheckConstraint("char_length(currency) = 3", name="ck_transaction_currency_length"),
+        CheckConstraint("length(currency) = 3", name="ck_transaction_currency_length"),
     )
 
     provider_connection_id: Mapped[uuid.UUID] = mapped_column(

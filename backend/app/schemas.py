@@ -313,6 +313,22 @@ class ProviderHealthResponse(BaseModel):
     last_successful_sync_at: datetime | None
 
 
+class ProviderPollingHealthResponse(BaseModel):
+    """Process-level provider polling counters without connection details."""
+
+    enabled: bool
+    running: bool
+    interval_seconds: int
+    cycles_started: int
+    cycles_completed: int
+    provider_attempts: int
+    successful_syncs: int
+    failed_syncs: int
+    cycle_errors: int
+    last_cycle_started_at: datetime | None
+    last_cycle_finished_at: datetime | None
+
+
 class DashboardResponse(BaseModel):
     workspace_id: UUID
     total_runs: int

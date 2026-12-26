@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import ProviderConnection, ProviderSync, SyncStatus, Transaction
+from app.observability import log_event
 
 
 @dataclass(frozen=True)
@@ -40,18 +41,26 @@ class DeterministicMockAdapter:
         self.dataset = dataset
 
     def fetch(self, configuration: dict[str, Any], checkpoint: str | None) -> tuple[list[dict[str, Any]], str | None]:
-        del configuration
+        if configuration.get("simulate_failure") is True:
+            raise ProviderSyncError("Configured deterministic mock failure.")
         return [dict(record) for record in self.dataset], checkpoint
 
 
 MOCK_ADAPTERS: dict[str, ProviderAdapter] = {
     "mock_bank": DeterministicMockAdapter([
-        {"external_id": "bank-001", "transaction_date": "2025-01-15", "amount": "125.00", "currency": "EUR", "description": "Office supplies", "reference": "INV-1001"},
-        {"external_id": "bank-002", "transaction_date": "2025-01-16", "amount": "42.50", "currency": "EUR", "description": "Transport", "reference": "TR-204"},
+        {"external_id": "bank-exact", "transaction_date": "2025-01-15", "amount": "125.00", "currency": "EUR", "description": "Office supplies", "reference": "INV-1001"},
+        {"external_id": "bank-missing", "transaction_date": "2025-01-16", "amount": "42.50", "currency": "EUR", "description": "Transport", "reference": "TR-204"},
+        {"external_id": "bank-duplicate-1", "transaction_date": "2025-01-18", "amount": "20.00", "currency": "EUR", "description": "Duplicate charge", "reference": "DUP-200"},
+        {"external_id": "bank-duplicate-2", "transaction_date": "2025-01-18", "amount": "20.00", "currency": "EUR", "description": "Duplicate charge", "reference": "DUP-200"},
+        {"external_id": "bank-mismatch", "transaction_date": "2025-01-20", "amount": "90.00", "currency": "EUR", "description": "Service fee", "reference": "MIS-300"},
+        {"external_id": "bank-ambiguous", "transaction_date": "2025-01-22", "amount": "60.00", "currency": "EUR", "description": "Shared reference", "reference": "AMB-400"},
     ]),
     "mock_ledger": DeterministicMockAdapter([
-        {"external_id": "ledger-001", "transaction_date": "2025-01-15", "amount": "125.00", "currency": "EUR", "description": "Office supplies", "reference": "INV-1001"},
-        {"external_id": "ledger-002", "transaction_date": "2025-01-17", "amount": "42.50", "currency": "EUR", "description": "Transport", "reference": "TR-204"},
+        {"external_id": "ledger-exact", "transaction_date": "2025-01-15", "amount": "125.00", "currency": "EUR", "description": "Office supplies", "reference": "INV-1001"},
+        {"external_id": "ledger-missing", "transaction_date": "2025-01-17", "amount": "14.00", "currency": "EUR", "description": "Bank-only adjustment", "reference": "LED-ONLY"},
+        {"external_id": "ledger-mismatch", "transaction_date": "2025-01-20", "amount": "100.00", "currency": "EUR", "description": "Service fee", "reference": "MIS-300"},
+        {"external_id": "ledger-ambiguous-1", "transaction_date": "2025-01-22", "amount": "60.00", "currency": "EUR", "description": "Candidate one", "reference": "AMB-400"},
+        {"external_id": "ledger-ambiguous-2", "transaction_date": "2025-01-23", "amount": "60.00", "currency": "EUR", "description": "Candidate two", "reference": "AMB-400"},
     ]),
 }
 
@@ -136,15 +145,32 @@ def _sync_provider_locked(session: Session, provider: ProviderConnection) -> Pro
         sync.status = SyncStatus.SUCCEEDED
         sync.finished_at = datetime.now(timezone.utc)
         session.flush()
+        log_event(
+            "provider_sync.completed",
+            provider_type=provider.provider_type,
+            status=sync.status.value,
+            records_received=sync.records_received,
+            records_accepted=sync.records_accepted,
+            duration_ms=int((sync.finished_at - started_at).total_seconds() * 1000),
+        )
     except Exception:
         session.rollback()
+        finished_at = datetime.now(timezone.utc)
         failed = ProviderSync(
             provider_connection_id=provider.id, status=SyncStatus.FAILED, started_at=started_at,
-            finished_at=datetime.now(timezone.utc),
+            finished_at=finished_at,
             error_message="Provider synchronization failed. Check provider configuration and retry.",
         )
         session.add(failed)
         session.flush()
+        log_event(
+            "provider_sync.failed",
+            provider_type=provider.provider_type,
+            status=failed.status.value,
+            records_received=0,
+            records_accepted=0,
+            duration_ms=int((finished_at - started_at).total_seconds() * 1000),
+        )
         return failed
     return sync
 
